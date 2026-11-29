@@ -545,12 +545,39 @@ func (m *Model) playerHeight() int {
 	return playerHeightFor(w, h, rightW)
 }
 
-func (m *Model) listRows() int {
-	_, _, contentH, _, _, _ := m.layout()
+// listAreaRows is the number of terminal rows the track list can use: the
+// content area minus the footer, the search input and the column header.
+func (m *Model) listAreaRows() int {
+	_, _, contentH, _, _, centerW := m.layout()
 	rows := contentH - 2 - 1
 	if m.searching {
 		rows--
 	}
+	rows -= trackHeaderRows(centerW - 4)
+	if rows < 1 {
+		rows = 1
+	}
+	return rows
+}
+
+// twoLineTracks reports whether tracks are drawn as a title line plus an
+// artist line. The taller rows need both width and height to be useful.
+func (m *Model) twoLineTracks() bool {
+	_, _, contentH, _, _, centerW := m.layout()
+	return centerW-4 >= 56 && contentH >= 18
+}
+
+// trackRowHeight is the number of terminal rows one track occupies.
+func (m *Model) trackRowHeight() int {
+	if m.twoLineTracks() {
+		return 2
+	}
+	return 1
+}
+
+// listRows is the number of tracks that fit on the screen.
+func (m *Model) listRows() int {
+	rows := m.listAreaRows() / m.trackRowHeight()
 	if rows < 1 {
 		rows = 1
 	}
@@ -559,8 +586,9 @@ func (m *Model) listRows() int {
 
 func (m *Model) sidebarRows() int {
 	_, _, contentH, _, _, _ := m.layout()
-	// All tracks, Favorites, Recent, spacer and the PLAYLISTS heading.
-	rows := contentH - 2 - 5
+	// All tracks, Favorites, Recent, the spacer and the PLAYLISTS heading take
+	// single rows; every playlist takes two.
+	rows := (contentH - 2 - 5) / 2
 	if rows < 1 {
 		rows = 1
 	}

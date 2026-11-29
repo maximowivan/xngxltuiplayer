@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,21 +45,75 @@ func (m *Model) renderView() string {
 	return strings.Join([]string{header, content, player, hints, toast}, "\n")
 }
 
+// renderHeader draws the top bar: the logo, breadcrumbs of the current view
+// and the playback state chips.
 func (m *Model) renderHeader(w int) string {
 	if m.coverMode {
 		return m.renderCoverHeader(w)
 	}
 	left := gradientText(iconLogo+" xngxltuiplayer", colAccent, colAccent2)
+	if crumbs := m.headerCrumbs(w); crumbs != "" {
+		left += "   " + crumbs
+	}
+	return fitLine(padBetween(left, m.headerChips(w), w), w)
+}
 
-	right := dimStyle.Render(m.viewLabel()) + faintStyle.Render(currentGlyphs.Separator) +
-		dimStyle.Render(fmt.Sprintf("%d tracks", len(m.visible)))
-	if m.search != "" || m.filterKind != "" {
-		right += faintStyle.Render(currentGlyphs.Separator) + accent2Style.Render("filtered")
+// headerCrumbs is the "where am I" part of the header: the view name plus the
+// active filter or search.
+func (m *Model) headerCrumbs(w int) string {
+	parts := make([]string, 0, 5)
+	if w >= 96 {
+		parts = append(parts, dimStyle.Render("LIBRARY"), faintStyle.Render(" / "))
+	}
+	label := truncateText(cleanText(m.viewLabel()), maxInt(8, minInt(28, w/6)))
+	parts = append(parts, textStyle.Render(label))
+	if fl := m.filterLabel(); fl != "" {
+		parts = append(parts, faintStyle.Render(" / "),
+			accent2Style.Render(truncateText(cleanText(fl), 24)))
+	}
+	if m.search != "" {
+		parts = append(parts, faintStyle.Render(" / "),
+			accent2Style.Render("/"+truncateText(cleanText(m.search), 20)))
+	}
+	return strings.Join(parts, "")
+}
+
+// headerChips shows the playback state that is not already in the player bar:
+// shuffle, repeat, speed and active downloads.
+func (m *Model) headerChips(w int) string {
+	compact := w < 100
+	chip := func(icon, label string) string {
+		if compact || label == "" {
+			return accent2Style.Render(icon)
+		}
+		return accent2Style.Render(icon) + " " + dimStyle.Render(label)
+	}
+	sep := faintStyle.Render(currentGlyphs.Separator)
+	chips := make([]string, 0, 4)
+	if m.shuffle {
+		chips = append(chips, chip(iconShuffle, "shuffle"))
+	}
+	if m.repeat != "off" {
+		label := "all"
+		if m.repeat == "one" {
+			label = "one"
+		}
+		chips = append(chips, chip(iconRepeat, label))
+	}
+	if m.speed != 1 {
+		chips = append(chips, accent2Style.Render(audio.SpeedLabel(m.speed)))
 	}
 	if active := m.mgr.ActiveCount(); active > 0 {
-		right += faintStyle.Render(currentGlyphs.Separator) + accent2Style.Render(fmt.Sprintf("%s %d", currentGlyphs.Down, active))
+		label := fmt.Sprintf("%d", active)
+		if compact {
+			label = ""
+		}
+		chips = append(chips, chip(currentGlyphs.Down, label))
 	}
-	return fitLine(padBetween(left, right, w), w)
+	if len(chips) == 0 {
+		return ""
+	}
+	return strings.Join(chips, sep)
 }
 
 // renderCoverHeader replaces the library counters with the playback state in
@@ -194,7 +249,7 @@ func (m *Model) renderSidebar(width, height int) string {
 			active := strings.EqualFold(m.view, name)
 			selected := m.focus == focusSidebar && m.sidebarCursor == i+3
 			drop := m.dragActive && strings.EqualFold(m.dragTarget, name)
-			lines = append(lines, sidebarRow(currentGlyphs.Playlist+" "+cleanText(name), fmt.Sprintf("%d", count), active, selected, drop, innerW))
+			lines = append(lines, playlistSidebarLines(innerW, name, count, active, selected, drop)...)
 		}
 	}
 	for len(lines) < innerH {
@@ -227,6 +282,36 @@ func sidebarRow(label, count string, active, selected, drop bool, width int) str
 	}
 }
 
+// playlistSidebarLines renders one playlist as two rows: the name and a dim
+// "N tracks" caption. The taller row pair is much easier to hit with a mouse
+// and keeps long names from being squeezed next to the counter.
+func playlistSidebarLines(width int, name string, count int, active, selected, drop bool) []string {
+	mark := " "
+	switch {
+	case drop:
+		mark = currentGlyphs.Drop
+	case active:
+		mark = currentGlyphs.Active
+	case selected:
+		mark = currentGlyphs.Cursor
+	}
+	name = cleanText(name)
+	head := mark + " " + currentGlyphs.Playlist + " " + truncateText(name, maxInt(1, width-4))
+	caption := "    " + trackCount(count)
+	headLine := fitLine(head, width)
+	captionLine := fitLine(caption, width)
+	switch {
+	case drop:
+		return []string{dropStyle.Render(headLine), dropStyle.Render(captionLine)}
+	case selected:
+		return []string{selectedStyle.Render(headLine), selectedStyle.Render(captionLine)}
+	case active:
+		return []string{playingStyle.Render(headLine), dimStyle.Render(captionLine)}
+	default:
+		return []string{textStyle.Render(headLine), faintStyle.Render(captionLine)}
+	}
+}
+
 func (m *Model) renderCenter(width, height int) string {
 	innerW := width - 4
 	innerH := height - 2
@@ -240,6 +325,9 @@ func (m *Model) renderCenter(width, height int) string {
 		lines = append(lines, input)
 	}
 
+	if hdr := m.trackListHeader(innerW); hdr != "" {
+		lines = append(lines, hdr)
+	}
 	rows := m.listRows()
 	listLines := m.renderTrackRows(innerW, rows)
 	lines = append(lines, listLines...)
@@ -277,8 +365,112 @@ func (m *Model) renderCenter(width, height int) string {
 	return renderBox(title, lines, width, height, borderColor, titleColor)
 }
 
+// trackColumns are the fixed-width parts of a track row; the title takes the
+// rest. Columns disappear as the window narrows.
+type trackColumns struct {
+	number int
+	artist int
+	dur    int
+}
+
+func trackLayout(width int) trackColumns {
+	switch {
+	case width >= 80:
+		return trackColumns{number: 3, artist: 18, dur: 6}
+	case width >= 62:
+		return trackColumns{number: 3, artist: 14, dur: 6}
+	case width >= 44:
+		return trackColumns{number: 3, dur: 6}
+	default:
+		return trackColumns{dur: 5}
+	}
+}
+
+func padCell(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	s = truncateText(s, w)
+	return s + strings.Repeat(" ", w-ansi.StringWidth(s))
+}
+
+func padCellLeft(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	s = truncateText(s, w)
+	return strings.Repeat(" ", w-ansi.StringWidth(s)) + s
+}
+
+// trackHeaderRows is the height of the column header row above the track list.
+func trackHeaderRows(innerW int) int {
+	if innerW < 44 {
+		return 0
+	}
+	return 1
+}
+
+// trackHeaderCols are the fixed columns of the current list mode.
+func (m *Model) trackHeaderCols(width int) trackColumns {
+	if m.twoLineTracks() {
+		// The artist moved to its own line under the title.
+		return trackColumns{number: 3, dur: 6}
+	}
+	return trackLayout(width)
+}
+
+// trackListHeader is the column header row shown above the track list.
+func (m *Model) trackListHeader(width int) string {
+	if trackHeaderRows(width) == 0 {
+		return ""
+	}
+	cols := m.trackHeaderCols(width)
+	prefix := "    "
+	if cols.number > 0 {
+		prefix += padCellLeft("#", cols.number) + " "
+	}
+	tail := ""
+	if cols.artist > 0 {
+		tail += " " + padCell("ARTIST", cols.artist)
+	}
+	tail += " " + padCellLeft("TIME", cols.dur)
+	titleW := width - ansi.StringWidth(prefix) - ansi.StringWidth(tail)
+	if titleW < 6 {
+		return ""
+	}
+	return faintStyle.Render(prefix + padCell("TITLE", titleW) + tail)
+}
+
+// trackCell is one rendered line of a track row.
+type trackCell struct {
+	text   string
+	artist bool
+}
+
+// trackMarkers are the three cell-wide markers at the start of a track row.
+func (m *Model) trackMarkers(i int, t model.Track) (cursor, bar, fav string) {
+	cursor = " "
+	if i == m.cursor {
+		cursor = currentGlyphs.Cursor
+	} else if m.isSelected(t.Path) {
+		cursor = currentGlyphs.Checked
+	}
+	bar = " "
+	if m.current != nil && trackKey(m.current.Path) == trackKey(t.Path) {
+		bar = "▌"
+		if !currentGlyphs.SpectrumBlocks {
+			bar = "|"
+		}
+	}
+	fav = " "
+	if m.stats != nil && m.stats.IsFavorite(t.Path) {
+		fav = iconFavorite
+	}
+	return cursor, bar, fav
+}
+
 func (m *Model) renderTrackRows(width, rows int) []string {
-	out := make([]string, 0, rows)
+	out := make([]string, 0, rows*m.trackRowHeight())
 	if len(m.visible) == 0 {
 		message := []string{}
 		switch {
@@ -313,7 +505,8 @@ func (m *Model) renderTrackRows(width, rows int) []string {
 				"Press a to search for a track or paste a link.",
 			}
 		}
-		top := maxInt(0, (rows-len(message)-2)/2)
+		height := rows * m.trackRowHeight()
+		top := maxInt(0, (height-len(message)-2)/2)
 		for i := 0; i < top; i++ {
 			out = append(out, "")
 		}
@@ -322,67 +515,87 @@ func (m *Model) renderTrackRows(width, rows int) []string {
 		for _, line := range message {
 			out = append(out, centerLine(dimStyle.Render(truncateText(line, width)), width))
 		}
-		for len(out) < rows {
+		for len(out) < height {
 			out = append(out, "")
 		}
-		return out[:rows]
+		return out[:height]
 	}
 
 	end := minInt(len(m.visible), m.listOffset+rows)
 	for i := m.listOffset; i < end; i++ {
-		t := m.visible[i]
-		isCurrent := m.current != nil && trackKey(m.current.Path) == trackKey(t.Path)
-		isCursor := i == m.cursor
-		isMarked := m.isSelected(t.Path)
-
-		cursor := " "
-		if isCursor {
-			cursor = currentGlyphs.Cursor
-		} else if isMarked {
-			cursor = currentGlyphs.Checked
-		}
-		marker := " "
-		if isCurrent {
-			if m.loaded && !m.paused && !m.ended {
-				marker = iconPlay
-			} else {
-				marker = iconPause
+		cells, playing := m.trackLines(i, width)
+		selected := i == m.cursor || m.isSelected(m.visible[i].Path)
+		for _, cell := range cells {
+			switch {
+			case selected:
+				out = append(out, selectedStyle.Render(cell.text))
+			case cell.artist && playing:
+				out = append(out, dimStyle.Render(cell.text))
+			case cell.artist:
+				out = append(out, faintStyle.Render(cell.text))
+			case playing:
+				out = append(out, playingStyle.Render(cell.text))
+			default:
+				out = append(out, textStyle.Render(cell.text))
 			}
 		}
-		fav := " "
-		if m.stats != nil && m.stats.IsFavorite(t.Path) {
-			fav = iconFavorite
-		}
-		prefix := cursor + marker + fav
-
-		dur := model.FormatDuration(t.Duration)
-		avail := width - 5 - ansi.StringWidth(dur)
-		text := cleanText(t.DisplayTitle())
-		if artist := cleanText(t.DisplayArtist()); artist != "" && avail > ansi.StringWidth(text)+4 {
-			text += currentGlyphs.Separator + artist
-		}
-		if avail > 0 {
-			text = truncateText(text, avail)
-		} else {
-			text = ""
-		}
-		plain := fitLine(prefix+" "+text, width-ansi.StringWidth(dur)-1)
-		plain += " " + dur
-		plain = fitLine(plain, width)
-
-		switch {
-		case isCursor || isMarked:
-			out = append(out, selectedStyle.Render(plain))
-		case isCurrent:
-			out = append(out, playingStyle.Render(plain))
-		default:
-			out = append(out, textStyle.Render(plain))
-		}
 	}
-	for len(out) < rows {
+	for len(out) < rows*m.trackRowHeight() {
 		out = append(out, "")
 	}
 	return out
+}
+
+// trackLines renders one track: a single line on narrow windows, or the title
+// with the artist underneath, like the player bar.
+func (m *Model) trackLines(i, width int) ([]trackCell, bool) {
+	t := m.visible[i]
+	cursor, bar, fav := m.trackMarkers(i, t)
+	playing := m.current != nil && trackKey(m.current.Path) == trackKey(t.Path)
+	if !m.twoLineTracks() {
+		return []trackCell{{text: m.trackRowText(i, t, cursor, bar, fav, width)}}, playing
+	}
+	cols := m.trackHeaderCols(width)
+	prefix := cursor + bar + fav + " "
+	if cols.number > 0 {
+		prefix += padCellLeft(strconv.Itoa(i+1), cols.number) + " "
+	}
+	tail := " " + padCellLeft(model.FormatDuration(t.Duration), cols.dur)
+	titleW := width - ansi.StringWidth(prefix) - ansi.StringWidth(tail)
+	if titleW < 6 {
+		titleW = 6
+	}
+	titleLine := prefix + padCell(cleanText(t.DisplayTitle()), titleW) + tail
+	indent := strings.Repeat(" ", ansi.StringWidth(prefix))
+	artistLine := fitLine(indent+padCell(cleanText(t.DisplayArtist()), maxInt(1, width-ansi.StringWidth(prefix))), width)
+	return []trackCell{{text: titleLine}, {text: artistLine, artist: true}}, playing
+}
+
+// trackRowText is the single-line track row used on narrow windows: the artist
+// is appended to the title, and the fixed columns appear when there is room.
+func (m *Model) trackRowText(i int, t model.Track, cursor, bar, fav string, width int) string {
+	cols := trackLayout(width)
+	line := cursor + bar + fav + " "
+	if cols.number > 0 {
+		line += padCellLeft(strconv.Itoa(i+1), cols.number) + " "
+	}
+	title := cleanText(t.DisplayTitle())
+	if cols.artist == 0 {
+		if artist := cleanText(t.DisplayArtist()); artist != "" {
+			title += currentGlyphs.Separator + artist
+		}
+	}
+	tail := ""
+	if cols.artist > 0 {
+		tail += " " + padCell(cleanText(t.DisplayArtist()), cols.artist)
+	}
+	tail += " " + padCellLeft(model.FormatDuration(t.Duration), cols.dur)
+	titleW := width - ansi.StringWidth(line) - ansi.StringWidth(tail)
+	if titleW < 6 {
+		titleW = 6
+	}
+	line += padCell(title, titleW) + tail
+	return fitLine(line, width)
 }
 
 // renderNowPlayingPane draws the cover, the track block and the spectrum. The

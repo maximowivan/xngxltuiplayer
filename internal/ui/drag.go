@@ -48,7 +48,7 @@ func (m *Model) playlistAt(x, y int) string {
 	if innerLine < 5 || innerLine >= contentH-2 {
 		return ""
 	}
-	idx := m.sidebarOffset + innerLine - 5
+	idx := m.sidebarOffset + (innerLine-5)/2
 	names := m.playlists.Names()
 	if idx < 0 || idx >= len(names) {
 		return ""

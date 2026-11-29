@@ -139,7 +139,7 @@ func (m *Model) clickSidebar(innerLine int) {
 		m.rebuildVisible("")
 		m.markDirty()
 	case innerLine >= 5:
-		idx := m.sidebarOffset + innerLine - 5
+		idx := m.sidebarOffset + (innerLine-5)/2
 		names := m.playlists.Names()
 		if idx >= 0 && idx < len(names) {
 			m.sidebarCursor = idx + 3
@@ -163,11 +163,12 @@ func (m *Model) clickTracks(innerLine, x, centerX, centerW int, ctrl bool) (tea.
 	if m.searching {
 		searchOffset = 1
 	}
-	row := innerLine - searchOffset
-	if row < 0 || row >= m.listRows() {
+	row := innerLine - searchOffset - trackHeaderRows(centerW-4)
+	height := m.trackRowHeight()
+	if row < 0 || row >= m.listRows()*height {
 		return m, nil
 	}
-	idx := m.listOffset + row
+	idx := m.listOffset + row/height
 	if idx < 0 || idx >= len(m.visible) {
 		return m, nil
 	}

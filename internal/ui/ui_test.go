@@ -340,7 +340,7 @@ func TestMouseSelectsTrackAndOpensPlaylist(t *testing.T) {
 	defer cleanup()
 
 	m.cursor = 0
-	m.Update(tea.MouseMsg{X: 40, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: 40, Y: 4, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	if m.cursor != 1 {
 		t.Fatalf("cursor = %d, want 1 after clicking the second row", m.cursor)
 	}
@@ -571,8 +571,8 @@ func TestMultiSelectAndDelete(t *testing.T) {
 		}
 	}
 	m.cursor = 0
-	m.Update(tea.MouseMsg{X: 40, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Ctrl: true})
 	m.Update(tea.MouseMsg{X: 40, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Ctrl: true})
+	m.Update(tea.MouseMsg{X: 40, Y: 4, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Ctrl: true})
 	if m.selectionCount() != 2 {
 		t.Fatalf("selected %d tracks, want 2", m.selectionCount())
 	}
@@ -659,12 +659,12 @@ func TestMouseDragMovesTracksBetweenPlaylists(t *testing.T) {
 	m.rebuildVisible("")
 	m.focus = focusTracks
 
-	m.Update(tea.MouseMsg{X: 40, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	m.Update(tea.MouseMsg{X: 5, Y: 8, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
+	m.Update(tea.MouseMsg{X: 40, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m.Update(tea.MouseMsg{X: 5, Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
 	if !m.dragActive || m.dragTarget != "Target" {
 		t.Fatalf("drag active=%v target=%q", m.dragActive, m.dragTarget)
 	}
-	m.Update(tea.MouseMsg{X: 5, Y: 8, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	m.Update(tea.MouseMsg{X: 5, Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 
 	source, _ := m.playlists.Get("Source")
 	target, _ := m.playlists.Get("Target")
