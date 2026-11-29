@@ -385,7 +385,10 @@ func (m *Model) renderTrackRows(width, rows int) []string {
 	return out
 }
 
-func (m *Model) renderRightPane(width, height int) string {
+// renderNowPlayingPane draws the cover, the track block and the spectrum. The
+// main screen puts it in the right column and the full-screen cover puts the
+// very same pane on the left, so the two stay one-to-one.
+func (m *Model) renderNowPlayingPane(width, height int) string {
 	innerW := width - 4
 	innerH := height - 2
 	lines := make([]string, 0, innerH)
@@ -454,6 +457,11 @@ func (m *Model) renderRightPane(width, height int) string {
 	return renderBox("Now playing "+iconCover+currentGlyphs.Separator+"c", lines, width, height, colFaint, colAccent2)
 }
 
+// renderRightPane is the main-screen entry point for the now-playing pane.
+func (m *Model) renderRightPane(width, height int) string {
+	return m.renderNowPlayingPane(width, height)
+}
+
 // rightArtSize returns the cover size that fits the now-playing pane.
 func (m *Model) rightArtSize(innerW, innerH int) (artW, artH int) {
 	artW = minInt(innerW, 40)
@@ -476,331 +484,94 @@ type coverPane struct {
 }
 
 type coverLayoutSpec struct {
-	grid   bool
-	cover  coverPane
-	art    coverPane
-	info   coverPane
-	upNext coverPane
+	grid       bool
+	nowPlaying coverPane
+	visualizer coverPane
+	upNext     coverPane
+	art        coverPane
+	bodyH      int
+	playerH    int
+	playerTop  int
 }
 
-// coverLayout computes the cover screen: a wide left NOW PLAYING panel with
-// the cover, track info and transport, and a narrower full-height UP NEXT
-// column on the right. It falls back to the compact layout when the panes
-// would be too small.
+// coverLayout computes the full-screen cover: the same Now playing pane as the
+// main screen on the left, the ASCII visualizer in the middle, the UP NEXT
+// queue on the right and the main Player box spanning the bottom. When the
+// window is too small the visualizer and the queue are dropped and the
+// now-playing pane takes the whole width.
 func (m *Model) coverLayout(w, h int) coverLayoutSpec {
 	var out coverLayoutSpec
-	if w < 88 || h < 23 {
-		return out
+	_, baseRight := paneWidths(w)
+	out.playerH = playerHeightFor(w, h, baseRight)
+	out.bodyH = h - 1 - out.playerH - 2
+	if out.bodyH < 6 {
+		out.bodyH = 6
 	}
-	const (
-		margin = 1
-		gap    = 1
-	)
-	gridW := w - margin*2
-	gridH := h - 3
-	if gridH < 20 {
-		return out
-	}
+	out.playerTop = 1 + out.bodyH
 
+	const gap = 1
+	gridW := w - 2
+	leftW := maxInt(baseRight, 30)
 	rightW := maxInt(30, gridW*34/100)
-	leftW := gridW - gap - rightW
-	if leftW < 48 || rightW < 30 {
+	midW := gridW - leftW - rightW - gap*2
+	if w < 88 || out.bodyH < 14 || midW < 26 {
 		return out
 	}
 
 	out.grid = true
 	x := (w - gridW) / 2
-	y := 1
-	out.cover = coverPane{left: x, top: y, width: leftW, height: gridH}
-	out.upNext = coverPane{left: x + leftW + gap, top: y, width: rightW, height: gridH}
-	out.art, out.info, _ = coverHeroPanes(out.cover)
+	out.nowPlaying = coverPane{left: x, top: 1, width: leftW, height: out.bodyH}
+	out.visualizer = coverPane{left: x + leftW + gap, top: 1, width: midW, height: out.bodyH}
+	out.upNext = coverPane{left: out.visualizer.left + midW + gap, top: 1, width: rightW, height: out.bodyH}
+	out.art = m.nowPlayingArtPane(out.nowPlaying)
 	return out
 }
 
-// coverHeroPanes splits the combined now-playing pane into a left-aligned
-// cover, an information block to its right and the rows reserved for the
-// spectrum underneath both. When the pane is too narrow for side-by-side
-// content the cover is centred and the info pane stays empty.
-func coverHeroPanes(pane coverPane) (art, info coverPane, spectrumRows int) {
+// nowPlayingArtPane returns the terminal rectangle the artwork occupies inside
+// a now-playing pane, mirroring the placement used by renderNowPlayingPane.
+func (m *Model) nowPlayingArtPane(pane coverPane) coverPane {
 	innerW := pane.width - 4
 	innerH := pane.height - 2
-	if innerW < 1 || innerH < 1 {
-		return coverPane{}, coverPane{}, 0
+	artW, artH := m.rightArtSize(innerW, innerH)
+	if artW <= 0 || artH <= 0 {
+		return coverPane{}
 	}
-	// Split the panel between the hero block and the spectrum. The hero grows
-	// with the window but stops at 22 rows so the cover never dwarfs the text
-	// block; the rest goes to the spectrum.
-	heroRows := minInt(22, maxInt(12, innerH*60/100))
-	spectrumRows = innerH - heroRows
-	if spectrumRows < 6 {
-		spectrumRows = 6
-		heroRows = innerH - spectrumRows
-	}
-	artAreaH := heroRows
-	if artAreaH < 4 {
-		return coverPane{}, coverPane{}, spectrumRows
-	}
-	const (
-		gap      = 3
-		minInfoW = 24
-	)
-	artH := minInt(artAreaH, (innerW-gap-minInfoW)/2)
-	if artH >= 4 {
-		artW := artH * 2
-		art = coverPane{
-			left:   pane.left + 2,
-			top:    pane.top + 1 + (artAreaH-artH)/2,
-			width:  artW,
-			height: artH,
-		}
-		info = coverPane{
-			left:   art.left + artW + gap,
-			top:    pane.top + 1,
-			width:  innerW - artW - gap,
-			height: artAreaH,
-		}
-		return art, info, spectrumRows
-	}
-
-	// Not enough room for the info block: centre the cover as before.
-	artH = minInt(artAreaH, innerW/2)
-	if artH < 4 {
-		return coverPane{}, coverPane{}, spectrumRows
-	}
-	artW := artH * 2
-	art = coverPane{
-		left:   pane.left + 2 + (innerW-artW)/2,
-		top:    pane.top + 1 + (artAreaH-artH)/2,
+	pad := maxInt(0, (innerW-artW)/2)
+	return coverPane{
+		left:   pane.left + 2 + pad,
+		top:    pane.top + 1,
 		width:  artW,
 		height: artH,
 	}
-	return art, coverPane{}, spectrumRows
 }
 
 func coverPaneContains(p coverPane, x, y int) bool {
 	return x >= p.left && x < p.left+p.width && y >= p.top && y < p.top+p.height
 }
 
-// coverHeroComposition positions the track metadata and the transport inside
-// the info column next to the cover. The track title is centred vertically
-// against the artwork and the rest of the block flows below it; if there is
-// not enough room the block shifts up and metadata lines are trimmed. All row
-// offsets are relative to the panel's inner area.
-type coverHeroComposition struct {
-	art          coverPane
-	info         coverPane
-	spectrumRows int
-	metaLines    []string
-	metaTop      int
-	progressTop  int
-	controlsTop  int
-	volumeTop    int
-}
-
-func (m *Model) coverHeroComposition(pane coverPane) coverHeroComposition {
-	art, info, rows := coverHeroPanes(pane)
-	out := coverHeroComposition{art: art, info: info, spectrumRows: rows}
-	if art.height <= 0 || info.width <= 0 {
-		return out
-	}
-	artTop := art.top - (pane.top + 1)
-	meta := m.coverInfoLines(info.width)
-	const transportH = 4
-	gap := 1
-	if len(meta)+gap+transportH > art.height {
-		gap = 0
-	}
-	if len(meta)+gap+transportH > art.height {
-		keep := maxInt(1, art.height-gap-transportH)
-		if keep > len(meta) {
-			keep = len(meta)
-		}
-		meta = meta[:keep]
-	}
-	total := len(meta) + gap + transportH
-	// Anchor the track title to the vertical centre of the cover; the rest of
-	// the block flows downward from it. If the block would overflow, shift it
-	// up just enough to keep the transport visible.
-	titleLines := m.coverTitleLines(info.width)
-	titleTop := artTop + art.height/2 - titleLines/2
-	if bottom := titleTop + total - 1; bottom > artTop+art.height-1 {
-		titleTop -= bottom - (artTop + art.height - 1)
-	}
-	if titleTop < artTop {
-		titleTop = artTop
-	}
-	out.metaTop = titleTop
-	out.progressTop = titleTop + len(meta) + gap
-	out.controlsTop = out.progressTop + 1
-	out.volumeTop = out.controlsTop + 2
-	out.metaLines = meta
-	return out
-}
-
-// coverTitleLines returns how many rows the wrapped track title occupies, so
-// the title block can be centred against the cover.
-func (m *Model) coverTitleLines(width int) int {
-	if m.current == nil {
-		return 1
-	}
-	lines := len(wrapText(cleanText(m.current.DisplayTitle()), width, 2))
-	if lines == 0 {
-		return 1
-	}
-	return lines
-}
-
-// coverArtSize returns the inner art dimensions and first art row for the
-// compact cover layout. The art is wrapped in a one-cell frame, so the frame
-// occupies rows artTop-1 through artTop+artH.
-func (m *Model) coverArtSize(w, h int) (artW, artH, artTop int) {
-	// header + frame + player card + hints + toast
-	available := h - 12
-	if available < 4 {
-		available = 4
-	}
-	artH = available
-	artW = minInt(artH*2, w-6)
-	if w >= 96 {
-		// Leave room for the UP NEXT panel instead of letting a tall window
-		// stretch the art across the full width.
-		artW = minInt(artW, w-48)
-	}
-	artH = artW / 2
-	if artH < 4 {
-		return 0, 0, 0
-	}
-	slack := available - artH
-	if slack < 0 {
-		slack = 0
-	}
-	return artW, artH, 2 + slack/2
-}
-
-// renderCover selects the adaptive cover layout.
+// renderCover draws the full-screen cover. The now-playing pane and the player
+// box are the very same widgets as on the main screen, the ASCII visualizer
+// fills the space between them and the queue.
 func (m *Model) renderCover(w, h int) string {
 	layout := m.coverLayout(w, h)
+	blank := strings.Repeat(" ", w)
+	lines := []string{fitLine(m.renderHeader(w), w)}
 	if layout.grid {
-		return m.renderCoverGrid(w, h, layout)
-	}
-	return m.renderCoverCompact(w, h)
-}
-
-// renderCoverCompact draws the fallback single-column cover with the current
-// player card. It is used when the window is too narrow or too short for the
-// four-pane grid.
-func (m *Model) renderCoverCompact(w, h int) string {
-	artW, artH, artTop := m.coverArtSize(w, h)
-	blank := strings.Repeat(" ", w)
-	lines := make([]string, 0, h)
-	lines = append(lines, m.renderHeader(w))
-
-	panelShown := false
-	if artW > 0 && artH > 0 {
-		frameW := artW + 2
-		frameLeft := maxInt(0, (w-frameW)/2)
-		frameTop := artTop - 1
-		for len(lines) < frameTop {
-			lines = append(lines, blank)
+		left := strings.Split(m.renderNowPlayingPane(layout.nowPlaying.width, layout.nowPlaying.height), "\n")
+		mid := strings.Split(m.renderVisualizer(layout.visualizer.width, layout.visualizer.height), "\n")
+		right := strings.Split(m.renderCoverUpNextPane(layout.upNext), "\n")
+		for i := 0; i < layout.bodyH; i++ {
+			row := strings.Repeat(" ", layout.nowPlaying.left) + coverRowAt(left, i) + " " +
+				coverRowAt(mid, i) + " " + coverRowAt(right, i)
+			lines = append(lines, fitLine(row, w))
 		}
-
-		panelX := frameLeft + frameW + 2
-		panelW := w - panelX - 1
-		var panel []string
-		if panelW >= 18 && artH+2 >= 6 {
-			panel = m.renderCoverPanel(panelW, artH+2)
-			panelShown = true
-		}
-
-		img := m.artImage
-		if img == nil {
-			img = placeholderImage(artW, artH*2)
-		}
-		art := renderArt(img, artW, artH)
-		frame := make([]string, 0, artH+2)
-		frame = append(frame, borderDimStyle.Render(
-			currentGlyphs.BorderTopLeft+strings.Repeat(currentGlyphs.BorderHorizontal, artW)+currentGlyphs.BorderTopRight))
-		for i := 0; i < artH; i++ {
-			artLine := ""
-			if i < len(art) {
-				artLine = art[i]
-			}
-			frame = append(frame, borderDimStyle.Render(currentGlyphs.BorderVertical)+artLine+
-				borderDimStyle.Render(currentGlyphs.BorderVertical))
-		}
-		frame = append(frame, borderDimStyle.Render(
-			currentGlyphs.BorderBottomLeft+strings.Repeat(currentGlyphs.BorderHorizontal, artW)+currentGlyphs.BorderBottomRight))
-
-		for i, frameLine := range frame {
-			line := strings.Repeat(" ", frameLeft) + frameLine
-			if panelShown && i < len(panel) {
-				line += strings.Repeat(" ", 2) + panel[i]
-			}
-			lines = append(lines, fitLine(line, w))
+	} else {
+		pane := strings.Split(m.renderNowPlayingPane(w, layout.bodyH), "\n")
+		for i := 0; i < layout.bodyH; i++ {
+			lines = append(lines, fitLine(coverRowAt(pane, i), w))
 		}
 	}
-
-	cardLeft, cardTop, cardW, _ := m.coverCardGeometry(w, h)
-	if cardW > 0 {
-		for len(lines) < cardTop {
-			lines = append(lines, blank)
-		}
-		card := m.renderCoverPlayerCard(cardW)
-		for _, cardLine := range strings.Split(card, "\n") {
-			lines = append(lines, fitLine(strings.Repeat(" ", cardLeft)+cardLine, w))
-		}
-	}
-
-	for len(lines) < h-2 {
-		lines = append(lines, blank)
-	}
-	lines = append(lines, fitLine(m.renderCoverHints(), w))
-	lines = append(lines, m.renderToastLine(w))
-
-	if len(lines) > h {
-		lines = lines[:h]
-	}
-	for len(lines) < h {
-		lines = append(lines, blank)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m *Model) renderCoverGrid(w, h int, layout coverLayoutSpec) string {
-	cover := strings.Split(m.renderCoverNowPlayingPane(layout.cover), "\n")
-	upNext := strings.Split(m.renderCoverUpNextPane(layout.upNext), "\n")
-	blank := strings.Repeat(" ", w)
-
-	left := make([]string, 0, layout.upNext.height)
-	left = append(left, cover...)
-	leftBlank := strings.Repeat(" ", layout.cover.width)
-	rightBlank := strings.Repeat(" ", layout.upNext.width)
-	for len(left) < layout.upNext.height {
-		left = append(left, leftBlank)
-	}
-	if len(left) > layout.upNext.height {
-		left = left[:layout.upNext.height]
-	}
-	for len(upNext) < layout.upNext.height {
-		upNext = append(upNext, rightBlank)
-	}
-	if len(upNext) > layout.upNext.height {
-		upNext = upNext[:layout.upNext.height]
-	}
-
-	body := make([]string, 0, layout.upNext.height)
-	gap := layout.upNext.left - (layout.cover.left + layout.cover.width)
-	for i := 0; i < layout.upNext.height; i++ {
-		body = append(body, fitLine(
-			strings.Repeat(" ", layout.cover.left)+left[i]+
-				strings.Repeat(" ", maxInt(0, gap))+upNext[i], w))
-	}
-
-	lines := []string{m.renderHeader(w)}
-	lines = append(lines, body...)
-	for len(lines) < h-2 {
-		lines = append(lines, blank)
-	}
+	lines = append(lines, strings.Split(m.renderPlayer(w), "\n")...)
 	lines = append(lines, fitLine(m.renderCoverHints(), w))
 	lines = append(lines, m.renderToastLine(w))
 	if len(lines) > h {
@@ -812,113 +583,13 @@ func (m *Model) renderCoverGrid(w, h int, layout coverLayoutSpec) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) renderCoverNowPlayingPane(pane coverPane) string {
-	innerW := pane.width - 4
-	innerH := pane.height - 2
-	if innerW < 1 || innerH < 1 {
-		return renderBox("Now playing", nil, pane.width, pane.height, colFaint, colAccent)
+// coverRowAt returns one row of an already rendered pane, tolerating panes that
+// came out shorter than expected.
+func coverRowAt(pane []string, i int) string {
+	if i < 0 || i >= len(pane) {
+		return ""
 	}
-	hero := m.coverHeroComposition(pane)
-	artAreaH := innerH - hero.spectrumRows
-	if artAreaH < 0 {
-		artAreaH = 0
-	}
-	rows := make([]string, artAreaH)
-	art := hero.art
-
-	if art.height > 0 {
-		artTop := art.top - (pane.top + 1)
-		artLeft := art.left - (pane.left + 2)
-		img := m.artImage
-		if img == nil {
-			img = placeholderImage(art.width, art.height*2)
-		}
-		for i, artLine := range renderArt(img, art.width, art.height) {
-			y := artTop + i
-			if y < 0 || y >= len(rows) {
-				continue
-			}
-			rows[y] = strings.Repeat(" ", maxInt(0, artLeft)) + artLine
-		}
-	} else if artAreaH > 0 {
-		message := "No cover"
-		if m.current == nil {
-			message = "Nothing playing"
-		}
-		rows[artAreaH/2] = centerLine(dimStyle.Render(message), innerW)
-	}
-
-	if hero.info.width > 0 {
-		infoLeft := hero.info.left - (pane.left + 2)
-		for i, line := range hero.metaLines {
-			placeCoverRow(rows, hero.metaTop+i, infoLeft, line)
-		}
-		placeCoverRow(rows, hero.progressTop, infoLeft,
-			m.progressLine(hero.info.width, 0, hero.info.width, ""))
-		placeCoverRow(rows, hero.controlsTop, infoLeft,
-			m.coverControlsLine(hero.info.width).line)
-		placeCoverRow(rows, hero.volumeTop, infoLeft, m.coverVolumeLine(hero.info.width))
-	}
-	for i := range rows {
-		rows[i] = fitLine(rows[i], innerW)
-	}
-
-	lines := make([]string, 0, innerH)
-	lines = append(lines, rows...)
-	if hero.spectrumRows > 0 {
-		if innerH >= 16 {
-			lines = append(lines, "")
-			hero.spectrumRows--
-		}
-		lines = append(lines, fitLine(sectionStyle.Render("SPECTRUM")+dimStyle.Render("  live FFT"), innerW))
-		bars := renderSpectrum(m.spectrum, innerW, maxInt(0, hero.spectrumRows-1))
-		lines = append(lines, bars...)
-	}
-	for len(lines) < innerH {
-		lines = append(lines, "")
-	}
-	if len(lines) > innerH {
-		lines = lines[:innerH]
-	}
-	return renderBox("Now playing", lines, pane.width, pane.height, colFaint, colAccent)
-}
-
-// placeCoverRow writes a styled block at column left in a row that so far only
-// contains the artwork (or spaces). Art and info never overlap.
-func placeCoverRow(rows []string, y, left int, line string) {
-	if y < 0 || y >= len(rows) || line == "" {
-		return
-	}
-	row := rows[y]
-	if pad := left - ansi.StringWidth(row); pad > 0 {
-		row += strings.Repeat(" ", pad)
-	}
-	rows[y] = row + line
-}
-
-// coverInfoLines renders the large title / artist / metadata block next to the
-// cover in the cover-mode hero pane.
-func (m *Model) coverInfoLines(width int) []string {
-	if width <= 0 {
-		return nil
-	}
-	if m.current == nil {
-		return []string{
-			centerLine(titleStyle.Render(truncateText("Nothing playing", width)), width),
-			centerLine(dimStyle.Render(truncateText("Select a track and press enter", width)), width),
-		}
-	}
-	lines := make([]string, 0, 4)
-	for _, line := range wrapText(cleanText(m.current.DisplayTitle()), width, 2) {
-		lines = append(lines, centerLine(titleStyle.Render(line), width))
-	}
-	if artist := strings.TrimSpace(cleanText(m.current.DisplayArtist())); artist != "" {
-		lines = append(lines, centerLine(dimStyle.Render(truncateText(artist, width)), width))
-	}
-	if m.artLoading {
-		lines = append(lines, centerLine(dimStyle.Render(truncateText("loading cover"+currentGlyphs.Ellipsis, width)), width))
-	}
-	return lines
+	return pane[i]
 }
 
 func (m *Model) coverUpNextLimit(pane coverPane) int {
@@ -1032,89 +703,6 @@ func (m *Model) coverUpNextTrackAt(pane coverPane, x, y int) (model.Track, bool)
 	return tracks[index], true
 }
 
-func (m *Model) coverCardGeometry(w, h int) (left, top, width, height int) {
-	artW, artH, artTop := m.coverArtSize(w, h)
-	if artW <= 0 || artH <= 0 {
-		return 0, 0, 0, 0
-	}
-	width = maxInt(artW+2, 44)
-	if width > w-4 {
-		width = w - 4
-	}
-	if width < 20 {
-		return 0, 0, 0, 0
-	}
-	left = maxInt(0, (w-width)/2)
-	top = artTop + artH + 1
-	height = 7
-	return
-}
-
-func (m *Model) renderCoverPlayerCard(width int) string {
-	innerW := maxInt(1, width-4)
-	lines := []string{
-		m.coverCardTitleLine(innerW),
-		m.coverCardMetaLine(innerW),
-		m.progressLine(innerW, 0, innerW, ""),
-		m.coverControlsLine(innerW).line,
-		m.coverVolumeLine(innerW),
-	}
-	return renderBox("Player", lines, width, 7, colFaint, colAccent)
-}
-
-func (m *Model) coverCardTitleLine(width int) string {
-	if m.current == nil {
-		return centerLine(dimStyle.Render("Nothing playing"), width)
-	}
-	title := cleanText(m.current.DisplayTitle())
-	artist := strings.TrimSpace(cleanText(m.current.Artist))
-	queue := m.coverQueueText()
-	avail := width - ansi.StringWidth(queue) - 1
-
-	left := ""
-	if artist != "" && avail >= 16 {
-		artistBudget := minInt(ansi.StringWidth(artist), maxInt(6, avail/3))
-		titleBudget := avail - artistBudget - 3
-		if titleBudget >= 8 {
-			left = titleStyle.Render(truncateText(title, titleBudget)) +
-				faintStyle.Render(" "+currentGlyphs.Dash+" ") +
-				accent2Style.Render(truncateText(artist, artistBudget))
-		}
-	}
-	if left == "" {
-		left = titleStyle.Render(truncateText(title, maxInt(1, avail)))
-	}
-	return padBetween(left, faintStyle.Render(truncateText(queue, width)), width)
-}
-
-func (m *Model) coverCardMetaLine(width int) string {
-	meta := dimStyle.Render(truncateText(m.coverMetaText(), width))
-	status := strings.ToUpper(m.playbackStateText())
-	if m.speed != 1 {
-		status += currentGlyphs.Separator + audio.SpeedLabel(m.speed)
-	}
-	return padBetween(meta, faintStyle.Render(truncateText(status, width)), width)
-}
-
-func (m *Model) coverMetaText() string {
-	if m.current == nil {
-		return ""
-	}
-	parts := make([]string, 0, 3)
-	if album := cleanText(m.current.DisplayAlbum()); album != "" {
-		parts = append(parts, album)
-	}
-	if year := strings.TrimSpace(cleanText(m.current.Year)); year != "" {
-		parts = append(parts, year)
-	}
-	ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(m.current.Path), "."))
-	if ext == "" {
-		ext = "AUDIO"
-	}
-	parts = append(parts, cleanText(ext))
-	return strings.Join(parts, " "+currentGlyphs.Separator+" ")
-}
-
 func (m *Model) coverQueueText() string {
 	if m.current == nil {
 		return ""
@@ -1139,214 +727,6 @@ func (m *Model) coverQueueText() string {
 		return fmt.Sprintf("queue %d/%d", pos+1, len(m.queue))
 	}
 	return "queue"
-}
-
-type coverControlLayout struct {
-	line         string
-	shuffleStart int
-	shuffleEnd   int
-	repeatStart  int
-	repeatEnd    int
-	prevStart    int
-	prevEnd      int
-	playStart    int
-	playEnd      int
-	nextStart    int
-	nextEnd      int
-}
-
-func (m *Model) coverControlsLine(width int) coverControlLayout {
-	out := coverControlLayout{
-		shuffleStart: -1,
-		shuffleEnd:   -1,
-		repeatStart:  -1,
-		repeatEnd:    -1,
-		prevStart:    -1,
-		prevEnd:      -1,
-		playStart:    -1,
-		playEnd:      -1,
-		nextStart:    -1,
-		nextEnd:      -1,
-	}
-	if width <= 0 {
-		return out
-	}
-	gap := 2
-
-	shuffleStyle := dimStyle
-	if m.shuffle {
-		shuffleStyle = accent2Style.Bold(true)
-	}
-	repeatStyle := dimStyle
-	if m.repeat != "off" {
-		repeatStyle = accent2Style.Bold(true)
-	}
-	repeatIcon := iconRepeat
-	if m.repeat == "one" {
-		repeatIcon += " " + iconRepeatOne
-	}
-
-	playIcon := iconPlayButton
-	playStyle := accent2Style.Bold(true)
-	if m.current == nil {
-		playStyle = faintStyle
-	}
-	if m.current != nil && m.loaded && !m.paused && !m.ended {
-		playIcon = iconPauseButton
-	}
-	shuffleText := ""
-	if iconShuffle != "" {
-		shuffleText = shuffleStyle.Render(iconShuffle)
-	}
-	repeatText := ""
-	if repeatIcon != "" {
-		repeatText = repeatStyle.Render(repeatIcon)
-	}
-	prevText := keyStyle.Render(iconPrev)
-	playText := playStyle.Render(playIcon)
-	nextText := keyStyle.Render(iconNext)
-
-	shuffleW := ansi.StringWidth(shuffleText)
-	repeatW := ansi.StringWidth(repeatText)
-	prevW := ansi.StringWidth(prevText)
-	playW := ansi.StringWidth(playText)
-	nextW := ansi.StringWidth(nextText)
-
-	// Keep shuffle and repeat next to the transport, matching the main screen:
-	// shuffle, previous, play/pause, next, repeat.
-	includeShuffle := shuffleW > 0
-	includeRepeat := repeatW > 0
-	groupW := func(withShuffle, withRepeat bool) int {
-		w := prevW + gap + playW + gap + nextW
-		if withShuffle {
-			w += shuffleW + gap
-		}
-		if withRepeat {
-			w += gap + repeatW
-		}
-		return w
-	}
-	total := groupW(includeShuffle, includeRepeat)
-	if total > width {
-		includeShuffle, includeRepeat = false, false
-		total = groupW(false, false)
-	}
-	start := maxInt(0, (width-total)/2)
-	x := start
-	if includeShuffle {
-		out.shuffleStart = x
-		x += shuffleW
-		out.shuffleEnd = x
-		x += gap
-	}
-	out.prevStart = x
-	x += prevW
-	out.prevEnd = x
-	x += gap
-	out.playStart = x
-	x += playW
-	out.playEnd = x
-	x += gap
-	out.nextStart = x
-	x += nextW
-	out.nextEnd = x
-	x += gap
-	if includeRepeat {
-		out.repeatStart = x
-		x += repeatW
-		out.repeatEnd = x
-	}
-
-	var b strings.Builder
-	b.WriteString(strings.Repeat(" ", start))
-	if includeShuffle {
-		b.WriteString(shuffleText)
-		b.WriteString(strings.Repeat(" ", gap))
-	}
-	b.WriteString(prevText)
-	b.WriteString(strings.Repeat(" ", gap))
-	b.WriteString(playText)
-	b.WriteString(strings.Repeat(" ", gap))
-	b.WriteString(nextText)
-	if includeRepeat {
-		b.WriteString(strings.Repeat(" ", gap))
-		b.WriteString(repeatText)
-	}
-	out.line = fitLine(b.String(), width)
-	return out
-}
-
-// coverVolumeLine renders the volume slider as its own row under the
-// transport, centred inside the info column so it does not hang off the left
-// edge on wide windows.
-func (m *Model) coverVolumeLine(width int) string {
-	group, _, _ := m.volumeGroup(width)
-	if group == "" {
-		return ""
-	}
-	if w := ansi.StringWidth(group); w < width {
-		group = strings.Repeat(" ", (width-w)/2) + group
-	}
-	return fitLine(group, width)
-}
-
-func (m *Model) renderCoverPanel(width, height int) []string {
-	if width <= 0 || height <= 0 {
-		return nil
-	}
-	lines := make([]string, 0, height)
-	header := sectionStyle.Render("UP NEXT")
-	if len(m.queue) > 0 && m.current != nil {
-		pos := m.queueIndex
-		label := ""
-		if m.shuffle {
-			pos = m.shufflePos
-			if pos < 0 || pos >= len(m.shuffleOrder) || len(m.shuffleOrder) != len(m.queue) {
-				pos = m.shufflePosition(m.queueIndex)
-			}
-			if pos >= 0 {
-				label = fmt.Sprintf("%d/%d", pos+1, len(m.shuffleOrder))
-			}
-		} else {
-			if pos < 0 || pos >= len(m.queue) {
-				pos = m.queueIndexFor(m.current.Path)
-			}
-			if pos >= 0 {
-				label = fmt.Sprintf("%d/%d", pos+1, len(m.queue))
-			}
-		}
-		if label != "" {
-			header = padBetween(header, faintStyle.Render(label), width)
-		}
-	}
-	lines = append(lines, fitLine(header, width), "")
-
-	limit := minInt(6, maxInt(1, height-3))
-	tracks := m.upNextTracks(limit)
-	if len(tracks) == 0 {
-		message := "Queue is empty"
-		if m.current == nil {
-			message = "Nothing playing"
-		}
-		lines = append(lines, fitLine(dimStyle.Render(message), width))
-	} else {
-		for i, track := range tracks {
-			prefix := fmt.Sprintf("%d. ", i+1)
-			label := cleanText(track.DisplayTitle())
-			if artist := strings.TrimSpace(cleanText(track.Artist)); artist != "" {
-				label = artist + " " + currentGlyphs.Dash + " " + label
-			}
-			avail := width - ansi.StringWidth(prefix)
-			lines = append(lines, fitLine(dimStyle.Render(prefix)+textStyle.Render(truncateText(label, maxInt(0, avail))), width))
-		}
-	}
-	for len(lines) < height {
-		lines = append(lines, strings.Repeat(" ", width))
-	}
-	if len(lines) > height {
-		lines = lines[:height]
-	}
-	return lines
 }
 
 // upNextTracks returns the tracks that will actually follow the current one.
@@ -1430,6 +810,7 @@ func (m *Model) renderCoverHints() string {
 			keyHint(currentGlyphs.LeftRight, "seek"),
 			keyHint("-/+", "volume"),
 			keyHint("[ ]", "speed"),
+			keyHint("v", "visualizer"),
 			keyHint("Q", "EQ"),
 			keyHint("t", "theme"),
 			keyHint("?", "help"),
@@ -1441,6 +822,7 @@ func (m *Model) renderCoverHints() string {
 			keyHint("c / esc", "close"),
 			keyHint("space", "pause"),
 			keyHint(currentGlyphs.LeftRight, "seek"),
+			keyHint("v", "visualizer"),
 			keyHint("Q", "EQ"),
 			keyHint("t", "theme"),
 			keyHint("?", "help"),
@@ -1865,80 +1247,6 @@ func (m *Model) playerProgressGeometry(width int) (start, barWidth int) {
 		barWidth = 1
 	}
 	return playerContentX + segStart + timeW + 1, barWidth
-}
-
-// coverProgressGeometry returns the terminal x range of the seek bar in cover
-// mode.
-func (m *Model) coverProgressGeometry(width int) (start, barWidth int) {
-	layout := m.coverLayout(width, m.height)
-	if layout.grid {
-		hero := m.coverHeroComposition(layout.cover)
-		innerW := maxInt(1, hero.info.width)
-		contentX := hero.info.left
-		if hero.info.width <= 0 {
-			return 0, maxInt(1, width)
-		}
-		rightLabel := model.FormatDuration(m.duration)
-		timeW := maxInt(7, ansi.StringWidth(rightLabel))
-		if innerW < timeW*2+3 {
-			return contentX, maxInt(1, innerW)
-		}
-		barWidth = innerW - timeW*2 - 2
-		if barWidth < 1 {
-			barWidth = 1
-		}
-		return contentX + timeW + 1, barWidth
-	}
-	cardLeft, _, cardW, _ := m.coverCardGeometry(width, m.height)
-	if cardW <= 0 {
-		return 0, maxInt(1, width)
-	}
-	innerW := maxInt(1, cardW-4)
-	contentX := cardLeft + 2
-	rightLabel := model.FormatDuration(m.duration)
-	timeW := maxInt(7, ansi.StringWidth(rightLabel))
-	if innerW < timeW*2+3 {
-		return contentX, maxInt(1, innerW)
-	}
-	barWidth = innerW - timeW*2 - 2
-	if barWidth < 1 {
-		barWidth = 1
-	}
-	return contentX + timeW + 1, barWidth
-}
-
-// coverVolumeBarBounds returns the terminal x range of the volume slider in
-// cover mode. A negative range means the current layout is too narrow for a
-// slider and only the percentage is shown.
-func (m *Model) coverVolumeBarBounds(width int) (start, end int) {
-	innerW := 0
-	contentX := 0
-	layout := m.coverLayout(width, m.height)
-	if layout.grid {
-		hero := m.coverHeroComposition(layout.cover)
-		if hero.info.width <= 0 {
-			return -1, -1
-		}
-		innerW = hero.info.width
-		contentX = hero.info.left
-	} else {
-		cardLeft, _, cardW, _ := m.coverCardGeometry(width, m.height)
-		if cardW <= 0 {
-			return -1, -1
-		}
-		innerW = cardW - 4
-		contentX = cardLeft + 2
-	}
-	if innerW < 17 {
-		return -1, -1
-	}
-	group, barStart, barEnd := m.volumeGroup(innerW)
-	if group == "" || barStart < 0 || barEnd <= barStart {
-		return -1, -1
-	}
-	pad := maxInt(0, (innerW-ansi.StringWidth(group))/2)
-	start = contentX + pad + barStart
-	return start, contentX + pad + barEnd
 }
 
 const volumeSteps = 7

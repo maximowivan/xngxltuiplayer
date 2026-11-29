@@ -192,12 +192,37 @@ func clampByte(v float64) uint8 {
 	return uint8(v)
 }
 
+// resampleLevels spreads the spectrum over the requested number of slots, so a
+// narrow pane shows the whole frequency range instead of only its low end.
+func resampleLevels(levels []float64, slots int) []float64 {
+	if slots <= 0 || len(levels) <= slots {
+		return levels
+	}
+	out := make([]float64, slots)
+	span := float64(len(levels) - 1)
+	for i := 0; i < slots; i++ {
+		pos := 0.0
+		if slots > 1 {
+			pos = span * float64(i) / float64(slots-1)
+		}
+		lo := int(pos)
+		if lo >= len(levels)-1 {
+			out[i] = levels[len(levels)-1]
+			continue
+		}
+		frac := pos - float64(lo)
+		out[i] = levels[lo]*(1-frac) + levels[lo+1]*frac
+	}
+	return out
+}
+
 // renderSpectrum draws a smooth bar visualizer with one column gap per bar.
 func renderSpectrum(levels []float64, width, rows int) []string {
 	if width <= 0 || rows <= 0 {
 		return nil
 	}
 	slots := maxInt(1, width/2)
+	levels = resampleLevels(levels, slots)
 	bars := minInt(len(levels), slots)
 	if bars == 0 {
 		bars = 1

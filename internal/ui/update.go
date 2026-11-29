@@ -251,6 +251,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "c":
 		m.coverMode = !m.coverMode
 		return m, nil
+	case "v":
+		if m.coverMode {
+			m.cycleCoverAnim(1)
+		}
+		return m, nil
+	case "V":
+		if m.coverMode {
+			m.cycleCoverAnim(-1)
+		}
+		return m, nil
 	case "d":
 		m.openDownloads()
 		return m, nil

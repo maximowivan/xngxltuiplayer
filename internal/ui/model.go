@@ -168,6 +168,7 @@ type Model struct {
 	themeBefore string
 	themeCursor int
 	coverMode   bool
+	coverAnim   coverAnim
 
 	volDragging bool
 
@@ -570,15 +571,15 @@ func (m *Model) spectrumBarCount() int {
 	w, _ := m.dims()
 	if m.coverMode {
 		layout := m.coverLayout(w, m.height)
-		if !layout.grid {
-			return 0
+		width := w
+		if layout.grid {
+			// Only the now-playing pane shows a spectrum in cover mode: the
+			// visualizer in the middle is a separate animation now.
+			width = layout.nowPlaying.width
 		}
-		bars := maxInt(1, layout.cover.width-4) / 2
-		if bars < 4 {
-			bars = 4
-		}
-		if bars > 128 {
-			bars = 128
+		bars := maxInt(4, (width-4)/2)
+		if bars > 64 {
+			bars = 64
 		}
 		return bars
 	}

@@ -14,168 +14,395 @@ import (
 func TestCoverGridLayoutMetrics(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
-	layout := m.coverLayout(130, 36)
+	const w, h = 130, 36
+	layout := m.coverLayout(w, h)
 	if !layout.grid {
 		t.Fatal("130x36 should use the grid")
 	}
-	if layout.cover.left != 1 || layout.cover.top != 1 {
-		t.Fatalf("cover origin = %d,%d, want 1,1", layout.cover.left, layout.cover.top)
+	if layout.nowPlaying.left != 1 || layout.nowPlaying.top != 1 {
+		t.Fatalf("now-playing origin = %d,%d, want 1,1", layout.nowPlaying.left, layout.nowPlaying.top)
 	}
-	if layout.upNext.left != layout.cover.left+layout.cover.width+1 ||
-		layout.upNext.top != layout.cover.top ||
-		layout.upNext.height != layout.cover.height {
-		t.Fatalf("up-next pane = %+v, cover = %+v", layout.upNext, layout.cover)
+	if got, want := layout.bodyH, h-1-layout.playerH-2; got != want {
+		t.Fatalf("body height = %d, want %d", got, want)
 	}
-	if layout.cover.height != 33 {
-		t.Fatalf("cover height = %d, want 33", layout.cover.height)
+	if layout.playerTop != 1+layout.bodyH {
+		t.Fatalf("player top = %d, want %d", layout.playerTop, 1+layout.bodyH)
 	}
-	if layout.cover.width+1+layout.upNext.width != 128 {
-		t.Fatalf("column widths = %d + 1 + %d, want 128", layout.cover.width, layout.upNext.width)
+	for name, pane := range map[string]coverPane{
+		"now playing": layout.nowPlaying,
+		"visualizer":  layout.visualizer,
+		"up next":     layout.upNext,
+	} {
+		if pane.height != layout.bodyH {
+			t.Fatalf("%s height = %d, want %d", name, pane.height, layout.bodyH)
+		}
 	}
-	if layout.upNext.width >= layout.cover.width {
-		t.Fatalf("right column = %d, cover = %d; right should stay narrower", layout.upNext.width, layout.cover.width)
+	if got, want := layout.nowPlaying.width+layout.visualizer.width+layout.upNext.width+2, w-2; got != want {
+		t.Fatalf("column widths sum to %d, want %d", got, want)
 	}
-	ratio := float64(layout.upNext.width) / float64(layout.cover.width+1+layout.upNext.width)
-	if ratio < 0.30 || ratio > 0.35 {
-		t.Fatalf("right column ratio = %.3f, want 0.30..0.35", ratio)
+	if layout.visualizer.left != layout.nowPlaying.left+layout.nowPlaying.width+1 {
+		t.Fatalf("visualizer origin = %d, want %d", layout.visualizer.left, layout.nowPlaying.left+layout.nowPlaying.width+1)
 	}
-	if layout.art.width <= 0 || !coverPaneContains(layout.cover, layout.art.left, layout.art.top) {
-		t.Fatalf("art pane = %+v, cover = %+v", layout.art, layout.cover)
+	if layout.upNext.left != layout.visualizer.left+layout.visualizer.width+1 {
+		t.Fatalf("up-next origin = %d, want %d", layout.upNext.left, layout.visualizer.left+layout.visualizer.width+1)
 	}
-	if layout.art.left != layout.cover.left+2 {
-		t.Fatalf("art should be left-aligned, art.left = %d", layout.art.left)
+	if layout.upNext.left+layout.upNext.width != w-1 {
+		t.Fatalf("grid right edge = %d, want %d", layout.upNext.left+layout.upNext.width, w-1)
 	}
-	if layout.info.width < 24 {
-		t.Fatalf("info width = %d, want at least 24", layout.info.width)
+	if layout.nowPlaying.width < 30 || layout.visualizer.width < 26 || layout.upNext.width < 30 {
+		t.Fatalf("panes too narrow: %+v", layout)
 	}
-	if layout.info.left <= layout.art.left+layout.art.width {
-		t.Fatalf("info pane overlaps the art: art = %+v, info = %+v", layout.art, layout.info)
+	if layout.art.width <= 0 || layout.art.height <= 0 {
+		t.Fatalf("art pane = %+v", layout.art)
 	}
-	if layout.info.left+layout.info.width > layout.cover.left+layout.cover.width-2 {
-		t.Fatalf("info pane escapes the cover panel: info = %+v, cover = %+v", layout.info, layout.cover)
+	if !coverPaneContains(layout.nowPlaying, layout.art.left, layout.art.top) {
+		t.Fatalf("art %+v escapes the now-playing pane %+v", layout.art, layout.nowPlaying)
 	}
-	if layout.art.height < 4 || layout.info.height < 4 {
-		t.Fatalf("hero panes too small: art = %+v, info = %+v", layout.art, layout.info)
+	if layout.art.top != layout.nowPlaying.top+1 {
+		t.Fatalf("art top = %d, want %d", layout.art.top, layout.nowPlaying.top+1)
 	}
-	hero := m.coverHeroComposition(layout.cover)
-	if len(hero.metaLines) == 0 {
-		t.Fatal("hero metadata block is empty")
-	}
-	if hero.progressTop <= hero.metaTop || hero.controlsTop != hero.progressTop+1 ||
-		hero.volumeTop != hero.controlsTop+2 {
-		t.Fatalf("hero transport rows = meta %d, progress %d, controls %d, volume %d",
-			hero.metaTop, hero.progressTop, hero.controlsTop, hero.volumeTop)
-	}
-	if hero.metaTop < 0 || hero.volumeTop <= hero.controlsTop {
-		t.Fatalf("hero block rows = meta %d, volume %d", hero.metaTop, hero.volumeTop)
-	}
-	blockH := hero.volumeTop - hero.metaTop + 1
-	artTop := hero.art.top - (layout.cover.top + 1)
-	titleLines := m.coverTitleLines(hero.info.width)
-	want := artTop + hero.art.height/2 - titleLines/2
-	if bottom := want + blockH - 1; bottom > artTop+hero.art.height-1 {
-		want -= bottom - (artTop + hero.art.height - 1)
-	}
-	if want < artTop {
-		want = artTop
-	}
-	if hero.metaTop != want {
-		t.Fatalf("hero block top = %d, want %d (title %d lines, art height %d, block %d)",
-			hero.metaTop, want, titleLines, hero.art.height, blockH)
-	}
-	if hero.volumeTop >= layout.cover.height-2 {
-		t.Fatalf("volume row = %d escapes the panel inner height %d", hero.volumeTop, layout.cover.height-2)
+	if layout.art.left < layout.nowPlaying.left+2 || layout.art.left+layout.art.width > layout.nowPlaying.left+layout.nowPlaying.width-2 {
+		t.Fatalf("art %+v is not inside the pane inner area", layout.art)
 	}
 }
 
-func TestCoverHeroSpectrumHeight(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	cases := []struct {
-		w, h int
-		min  int
-	}{
-		{130, 36, 8},
-		{180, 45, 8},
-		{96, 28, 6},
-	}
-	for _, tc := range cases {
-		layout := m.coverLayout(tc.w, tc.h)
-		if !layout.grid {
-			t.Fatalf("%dx%d should use the grid", tc.w, tc.h)
-		}
-		art, info, rows := coverHeroPanes(layout.cover)
-		if rows < tc.min {
-			t.Fatalf("%dx%d spectrum rows = %d, want at least %d", tc.w, tc.h, rows, tc.min)
-		}
-		if art.height+rows > layout.cover.height-2 {
-			t.Fatalf("%dx%d art + spectrum = %d rows, pane inner = %d", tc.w, tc.h, art.height+rows, layout.cover.height-2)
-		}
-		if info.height != layout.cover.height-2-rows {
-			t.Fatalf("%dx%d info height = %d", tc.w, tc.h, info.height)
-		}
-	}
-}
-
-func TestCoverHeaderReplacesLibraryCounters(t *testing.T) {
+func TestCoverGridPanesPresent(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
 	m.coverMode = true
 	m.width, m.height = 130, 36
-	m.paused = true
 
-	header := strings.Split(ansi.Strip(m.renderCover(130, 36)), "\n")[0]
-	if !strings.Contains(header, "PAUSED") || !strings.Contains(header, "vol 80%") {
-		t.Fatalf("cover header = %q, want playback state and volume", header)
+	frame := ansi.Strip(m.renderCover(130, 36))
+	for _, want := range []string{
+		"NOW PLAYING",
+		"SPECTRUM",
+		"VISUALIZER",
+		"UP NEXT",
+		"PLAYER",
+		"Night Drive",
+		"Aurora",
+		"vol 80%",
+		"queue 1/3",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("cover grid is missing %q:\n%s", want, frame)
+		}
 	}
-	if strings.Contains(header, "tracks") || strings.Contains(header, "All tracks") {
-		t.Fatalf("cover header still shows library counters: %q", header)
+	lines := strings.Split(frame, "\n")
+	if len(lines) != 36 {
+		t.Fatalf("lines = %d, want 36", len(lines))
+	}
+	for i, line := range lines {
+		if got := ansi.StringWidth(line); got != 130 {
+			t.Fatalf("line %d width = %d, want 130\n%s", i, got, line)
+		}
 	}
 }
 
-func TestCoverHeroOwnsTrackInfo(t *testing.T) {
+// TestCoverReusesMainWindowPanes proves that the left panel and the bottom bar
+// are the exact widgets from the main screen instead of look-alikes.
+func TestCoverReusesMainWindowPanes(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	layout := m.coverLayout(130, 36)
+
+	frame := strings.Split(ansi.Strip(m.renderCover(130, 36)), "\n")
+	pane := strings.Split(ansi.Strip(m.renderNowPlayingPane(layout.nowPlaying.width, layout.nowPlaying.height)), "\n")
+	if len(pane) != layout.bodyH {
+		t.Fatalf("now-playing pane lines = %d, want %d", len(pane), layout.bodyH)
+	}
+	indent := strings.Repeat(" ", layout.nowPlaying.left)
+	for i, want := range pane {
+		if got := frame[1+i]; !strings.HasPrefix(got, indent+want) {
+			t.Fatalf("cover row %d does not start with the main-screen now-playing pane:\ngot  %q\nwant %q", i, got, indent+want)
+		}
+	}
+
+	player := strings.Split(ansi.Strip(m.renderPlayer(130)), "\n")
+	for i, want := range player {
+		row := layout.playerTop + i
+		if row >= len(frame) {
+			t.Fatalf("player row %d escapes the frame", i)
+		}
+		if got := frame[row]; got != want {
+			t.Fatalf("cover player row %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestCoverVisualizerVariants(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	layout := m.coverLayout(130, 36)
+
+	seen := make(map[string]bool, coverAnimCount)
+	for a := coverAnim(0); a < coverAnimCount; a++ {
+		m.coverAnim = a
+		box := m.renderVisualizer(layout.visualizer.width, layout.visualizer.height)
+		lines := strings.Split(box, "\n")
+		if len(lines) != layout.visualizer.height {
+			t.Fatalf("%s: visualizer lines = %d, want %d", a.name(), len(lines), layout.visualizer.height)
+		}
+		for i, line := range lines {
+			if got := ansi.StringWidth(line); got != layout.visualizer.width {
+				t.Fatalf("%s: line %d width = %d, want %d", a.name(), i, got, layout.visualizer.width)
+			}
+		}
+		label := strings.ToUpper(a.name())
+		if !strings.Contains(ansi.Strip(box), label) {
+			t.Fatalf("%s: pane title is missing %q:\n%s", a.name(), label, ansi.Strip(box))
+		}
+		seen[a.name()] = true
+	}
+	if len(seen) != int(coverAnimCount) {
+		t.Fatalf("variants = %v, want %d unique", seen, coverAnimCount)
+	}
+}
+
+func TestCoverVisualizerFrameChars(t *testing.T) {
+	defer SetGlyphMode(GlyphsFull)
+	SetGlyphMode(GlyphsASCII)
+	const w, h = 61, 24
+	renderers := map[coverAnim]func() []string{
+		animDonut:   func() []string { return renderDonut(w, h, 7) },
+		animCube:    func() []string { return renderCube(w, h, 7) },
+		animSphere:  func() []string { return renderSphere(w, h, 7) },
+		animHelix:   func() []string { return renderHelix(w, h, 7) },
+		animSpiral:  func() []string { return renderSpiral(w, h, 7, 0.4) },
+		animStars:   func() []string { return renderStars(w, h, 7) },
+		animPlasma:  func() []string { return renderPlasma(w, h, 7, 0.4) },
+		animRipples: func() []string { return renderRipples(w, h, 7, 0.4) },
+		animRain:    func() []string { return renderRain(w, h, 7, 0.4) },
+	}
+	for a := coverAnim(0); a < coverAnimCount; a++ {
+		render, ok := renderers[a]
+		if !ok {
+			t.Fatalf("%s has no renderer in this test", a.name())
+		}
+		lines := render()
+		if len(lines) != h {
+			t.Fatalf("%s: lines = %d, want %d", a.name(), len(lines), h)
+		}
+		drawn := false
+		for i, line := range lines {
+			if got := ansi.StringWidth(line); got > w {
+				t.Fatalf("%s: line %d width = %d, want <= %d", a.name(), i, got, w)
+			}
+			plain := ansi.Strip(line)
+			if strings.TrimSpace(plain) != "" {
+				drawn = true
+			}
+			for _, r := range plain {
+				if r < 0x20 || r > 0x7e {
+					t.Fatalf("%s: line %d contains non-ASCII rune %q", a.name(), i, r)
+				}
+			}
+		}
+		if !drawn {
+			t.Fatalf("%s rendered an empty frame", a.name())
+		}
+	}
+}
+
+func TestCoverVisualizerCyclesWithKey(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	m.coverAnim = animDonut
+
+	for i := 1; i <= int(coverAnimCount); i++ {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+		m = next.(*Model)
+		want := coverAnim(i) % coverAnimCount
+		if m.coverAnim != want {
+			t.Fatalf("after %d presses visualizer = %s, want %s", i, m.coverAnim.name(), want.name())
+		}
+	}
+	if !m.coverMode {
+		t.Fatal("cycling the visualizer should not close cover mode")
+	}
+
+	// Shift+V walks the list backwards and wraps around.
+	m.coverAnim = animDonut
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'V'}})
+	m = next.(*Model)
+	if m.coverAnim != coverAnimCount-1 {
+		t.Fatalf("backwards from the first variant landed on %s, want %s",
+			m.coverAnim.name(), (coverAnimCount - 1).name())
+	}
+}
+
+func TestCoverVisualizerCyclesWithClick(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	layout := m.coverLayout(130, 36)
+	before := m.coverAnim
+	m.Update(tea.MouseMsg{
+		X:      layout.visualizer.left + layout.visualizer.width/2,
+		Y:      layout.visualizer.top + layout.visualizer.height/2,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if m.coverAnim == before {
+		t.Fatal("clicking the visualizer did not cycle it")
+	}
+	if !m.coverMode {
+		t.Fatal("clicking the visualizer should not close cover mode")
+	}
+}
+
+func TestCoverPlayerProgressClick(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	m.ended = true
+	m.duration = 200 * time.Second
+	layout := m.coverLayout(130, 36)
+	start, barWidth := m.playerProgressGeometry(130)
+	if barWidth < 1 {
+		t.Fatal("empty progress bar")
+	}
+	m.Update(tea.MouseMsg{
+		X:      start + barWidth/2,
+		Y:      layout.playerTop + 3,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if m.position < 90*time.Second || m.position > 110*time.Second {
+		t.Fatalf("position = %v, want about 100s", m.position)
+	}
+}
+
+func TestCoverPlayerVolumeClick(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	layout := m.coverLayout(130, 36)
+	start, end := m.volumeBarBounds(130)
+	if start < 0 || end <= start {
+		t.Fatalf("volume slider bounds = %d..%d", start, end)
+	}
+	m.Update(tea.MouseMsg{
+		X:      start + (end-start)/2,
+		Y:      layout.playerTop + 1,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if m.volume < 45 || m.volume > 55 {
+		t.Fatalf("volume = %d, want about 50", m.volume)
+	}
+	m.Update(tea.MouseMsg{
+		X:      start - 1,
+		Y:      layout.playerTop + 1,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if m.volume >= 50 {
+		t.Fatalf("volume minus did not decrease volume: %d", m.volume)
+	}
+}
+
+func TestCoverPlayerTransportClick(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	m.coverMode = true
+	m.width, m.height = 130, 36
+	m.ended = true
+	layout := m.coverLayout(130, 36)
+	controls := m.playerTitleLayout(maxInt(1, 130-4))
+	x := playerContentX + controls.playStart
+	m.Update(tea.MouseMsg{
+		X:      x,
+		Y:      layout.playerTop + 1,
+		Button: tea.MouseButtonLeft,
+		Action: tea.MouseActionPress,
+	})
+	if m.ended {
+		t.Fatal("clicking play in the cover player did not reach togglePlay")
+	}
+	if !m.coverMode {
+		t.Fatal("clicking the transport should not close cover mode")
+	}
+}
+
+func TestCoverHintsMentionVisualizer(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
 	m.coverMode = true
 	m.width, m.height = 130, 36
 	frame := ansi.Strip(m.renderCover(130, 36))
-	if !strings.Contains(frame, "Night Drive") || !strings.Contains(frame, "Aurora") {
-		t.Fatalf("hero block is missing the track info:\n%s", frame)
-	}
-	if got := strings.Count(frame, "Night Drive"); got != 1 {
-		t.Fatalf("track title appears %d times, want only in the hero block:\n%s", got, frame)
-	}
-	if strings.Contains(frame, "PLAYER") {
-		t.Fatalf("the separate player panel should be gone:\n%s", frame)
+	if !strings.Contains(frame, "v visualizer") {
+		t.Fatalf("hint line is missing the visualizer key:\n%s", frame)
 	}
 }
 
-func TestCoverHeroInfoCentered(t *testing.T) {
+func TestCoverGridBreakpoints(t *testing.T) {
+	m, cleanup := testModel(t)
+	defer cleanup()
+	cases := []struct {
+		w, h int
+		grid bool
+	}{
+		{130, 36, true},
+		{110, 32, true},
+		{100, 30, true},
+		{92, 26, true},
+		{90, 26, true},
+		{88, 26, false},
+		{87, 24, false},
+		{84, 24, false},
+		{72, 20, false},
+		{60, 24, false},
+		{130, 22, true},
+		{130, 20, false},
+		{130, 18, false},
+		{200, 20, false},
+	}
+	for _, tc := range cases {
+		got := m.coverLayout(tc.w, tc.h).grid
+		if got != tc.grid {
+			t.Fatalf("%dx%d grid = %v, want %v", tc.w, tc.h, got, tc.grid)
+		}
+		m.coverMode = true
+		m.width, m.height = tc.w, tc.h
+		assertFrame(t, m, "cover-grid-breakpoint")
+		frame := m.renderCover(tc.w, tc.h)
+		if tc.grid {
+			for _, want := range []string{"NOW PLAYING", "VISUALIZER", "UP NEXT", "PLAYER"} {
+				if !strings.Contains(frame, want) {
+					t.Fatalf("%dx%d grid is missing %q:\n%s", tc.w, tc.h, want, frame)
+				}
+			}
+		} else {
+			for _, unwanted := range []string{"VISUALIZER", "UP NEXT"} {
+				if strings.Contains(frame, unwanted) {
+					t.Fatalf("%dx%d compact layout should not show %q:\n%s", tc.w, tc.h, unwanted, frame)
+				}
+			}
+			if !strings.Contains(frame, "PLAYER") {
+				t.Fatalf("%dx%d compact layout is missing the player bar:\n%s", tc.w, tc.h, frame)
+			}
+		}
+	}
+}
+
+func TestCoverGridResize(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
 	m.coverMode = true
-	m.width, m.height = 180, 45
-	layout := m.coverLayout(180, 45)
-	hero := m.coverHeroComposition(layout.cover)
-	lines := m.coverInfoLines(hero.info.width)
-	if len(lines) != 2 {
-		t.Fatalf("hero info lines = %d, want title and artist only", len(lines))
-	}
-	for i, line := range lines {
-		plain := ansi.Strip(line)
-		if strings.TrimSpace(plain) == "" {
-			t.Fatalf("hero info line %d is empty", i)
-		}
-		if lead := len(plain) - len(strings.TrimLeft(plain, " ")); lead == 0 {
-			t.Fatalf("hero info line %d is not centred: %q", i, plain)
-		}
-		if trail := len(plain) - len(strings.TrimRight(plain, " ")); trail == 0 {
-			t.Fatalf("hero info line %d has no trailing padding: %q", i, plain)
-		}
-	}
-	joined := ansi.Strip(strings.Join(lines, "\n"))
-	if strings.Contains(joined, "Neon Skyline") || strings.Contains(joined, "MP3") {
-		t.Fatalf("album/format should not be in the hero block:\n%s", joined)
+	for _, size := range [][2]int{{130, 36}, {110, 32}, {100, 30}, {92, 26}, {91, 26}, {88, 24}, {60, 24}, {92, 26}} {
+		m.width, m.height = size[0], size[1]
+		m.resizeInputs()
+		assertFrame(t, m, "cover-grid-resize")
 	}
 }
 
@@ -234,90 +461,6 @@ func TestCoverUpNextEndOfQueueFooter(t *testing.T) {
 	}
 }
 
-func TestCoverGridShowsThreePanes(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 130, 36
-
-	frame := m.renderCover(130, 36)
-	for _, want := range []string{
-		"NOW PLAYING",
-		"SPECTRUM",
-		"UP NEXT",
-		"Paper Planes",
-		"Slow Motion",
-		"Night Drive",
-		"Aurora",
-		"vol 80%",
-		"queue 1/3",
-	} {
-		if !strings.Contains(frame, want) {
-			t.Fatalf("cover grid is missing %q:\n%s", want, frame)
-		}
-	}
-	if strings.Contains(frame, "PLAYER") {
-		t.Fatalf("the separate player panel should be gone:\n%s", frame)
-	}
-	if strings.Contains(frame, "VISUALIZER") {
-		t.Fatalf("visualizer should be inside the now-playing pane:\n%s", frame)
-	}
-	for i, line := range strings.Split(frame, "\n") {
-		if got := ansi.StringWidth(line); got != 130 {
-			t.Fatalf("line %d width = %d, want 130\n%s", i, got, line)
-		}
-	}
-}
-
-func TestCoverGridBreakpoints(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	cases := []struct {
-		w, h int
-		grid bool
-	}{
-		{130, 36, true},
-		{110, 32, true},
-		{96, 28, true},
-		{88, 24, true},
-		{87, 24, false},
-		{84, 24, false},
-		{80, 22, false},
-		{78, 22, false},
-		{72, 20, false},
-		{60, 24, false},
-		{130, 18, false},
-		{200, 20, false},
-	}
-	for _, tc := range cases {
-		got := m.coverLayout(tc.w, tc.h).grid
-		if got != tc.grid {
-			t.Fatalf("%dx%d grid = %v, want %v", tc.w, tc.h, got, tc.grid)
-		}
-		m.coverMode = true
-		m.width, m.height = tc.w, tc.h
-		assertFrame(t, m, "cover-grid-breakpoint")
-		frame := m.renderCover(tc.w, tc.h)
-		if tc.grid && (!strings.Contains(frame, "NOW PLAYING") || !strings.Contains(frame, "SPECTRUM")) {
-			t.Fatalf("%dx%d grid is missing the combined now-playing pane:\n%s", tc.w, tc.h, frame)
-		}
-		if !tc.grid && strings.Contains(frame, "SPECTRUM") {
-			t.Fatalf("%dx%d compact layout should not show SPECTRUM:\n%s", tc.w, tc.h, frame)
-		}
-	}
-}
-
-func TestCoverGridResize(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	for _, size := range [][2]int{{130, 36}, {110, 32}, {96, 28}, {88, 24}, {87, 24}, {84, 24}, {60, 24}, {88, 24}} {
-		m.width, m.height = size[0], size[1]
-		m.resizeInputs()
-		assertFrame(t, m, "cover-grid-resize")
-	}
-}
-
 func TestCoverUpNextHitbox(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
@@ -347,131 +490,56 @@ func TestCoverUpNextHitbox(t *testing.T) {
 	}
 }
 
-func TestCoverGridProgressClick(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 130, 36
-	m.ended = true
-	m.duration = 200 * time.Second
-	layout := m.coverLayout(130, 36)
-	hero := m.coverHeroComposition(layout.cover)
-	start, barWidth := m.coverProgressGeometry(130)
-	if barWidth < 1 {
-		t.Fatal("empty progress bar")
-	}
-	m.Update(tea.MouseMsg{
-		X:      start + barWidth/2,
-		Y:      layout.cover.top + 1 + hero.progressTop,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
-	})
-	if m.position < 90*time.Second || m.position > 110*time.Second {
-		t.Fatalf("position = %v, want about 100s", m.position)
-	}
-}
-
-func TestCoverVolumeSliderClick(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 130, 36
-	layout := m.coverLayout(130, 36)
-	hero := m.coverHeroComposition(layout.cover)
-	start, end := m.coverVolumeBarBounds(130)
-	if start < 0 || end <= start {
-		t.Fatalf("volume slider bounds = %d..%d", start, end)
-	}
-	m.Update(tea.MouseMsg{
-		X:      start + (end-start)/2,
-		Y:      layout.cover.top + 1 + hero.volumeTop,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
-	})
-	if m.volume < 45 || m.volume > 55 {
-		t.Fatalf("volume = %d, want about 50", m.volume)
-	}
-	m.Update(tea.MouseMsg{
-		X:      start - 1,
-		Y:      layout.cover.top + 1 + hero.volumeTop,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
-	})
-	if m.volume >= 50 {
-		t.Fatalf("volume minus did not decrease volume: %d", m.volume)
-	}
-}
-
-func TestCoverControlsCluster(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 130, 36
-	layout := m.coverLayout(130, 36)
-	hero := m.coverHeroComposition(layout.cover)
-	controls := m.coverControlsLine(hero.info.width)
-	if controls.shuffleStart < 0 || controls.repeatStart < 0 {
-		t.Fatalf("shuffle/repeat hidden in a %d-col info column: %+v", hero.info.width, controls)
-	}
-	if controls.shuffleEnd > controls.prevStart {
-		t.Fatalf("shuffle is not left of prev: %+v", controls)
-	}
-	if controls.repeatStart < controls.nextEnd {
-		t.Fatalf("repeat is not right of next: %+v", controls)
-	}
-	if controls.prevEnd > controls.playStart || controls.playEnd > controls.nextStart {
-		t.Fatalf("transport order is broken: %+v", controls)
-	}
-}
-
-func TestCoverVolumeSliderCentered(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 180, 45
-	layout := m.coverLayout(180, 45)
-	if !layout.grid {
-		t.Fatal("180x45 should use the grid")
-	}
-	hero := m.coverHeroComposition(layout.cover)
-	line := ansi.Strip(m.coverVolumeLine(hero.info.width))
-	lead := len(line) - len(strings.TrimLeft(line, " "))
-	if lead == 0 {
-		t.Fatalf("volume slider is not centred in an info column of %d cols: %q", hero.info.width, line)
-	}
-	if strings.TrimSpace(line) == "" {
-		t.Fatal("volume slider line is empty")
-	}
-}
-
 func TestCoverGridSpectrumBarCount(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
 	m.coverMode = true
 	m.width, m.height = 130, 36
 	layout := m.coverLayout(130, 36)
-	want := (layout.cover.width - 4) / 2
+	// Only the now-playing pane draws a spectrum in cover mode.
+	want := (layout.nowPlaying.width - 4) / 2
 	if want < 4 {
 		want = 4
-	}
-	if want > 128 {
-		want = 128
 	}
 	if got := m.spectrumBarCount(); got != want {
 		t.Fatalf("spectrum bars = %d, want %d", got, want)
 	}
 	m.width, m.height = 180, 45
 	layout = m.coverLayout(180, 45)
-	want = (layout.cover.width - 4) / 2
-	if want <= 32 {
-		t.Fatalf("wide cover should need more than 32 bars, got %d", want)
-	}
+	want = (layout.nowPlaying.width - 4) / 2
 	if got := m.spectrumBarCount(); got != want {
 		t.Fatalf("wide spectrum bars = %d, want %d", got, want)
 	}
 	m.width, m.height = 60, 24
-	if got := m.spectrumBarCount(); got != 0 {
-		t.Fatalf("compact cover bars = %d, want 0", got)
+	if got, want := m.spectrumBarCount(), maxInt(4, (60-4)/2); got != want {
+		t.Fatalf("compact cover bars = %d, want %d", got, want)
+	}
+}
+
+func TestSpectrumResampleCoversFullRange(t *testing.T) {
+	levels := []float64{0, 1, 0, 0, 1, 0}
+	out := resampleLevels(levels, 4)
+	if len(out) != 4 {
+		t.Fatalf("resampled length = %d, want 4", len(out))
+	}
+	if out[0] != levels[0] || out[len(out)-1] != levels[len(levels)-1] {
+		t.Fatalf("edges not preserved: %v", out)
+	}
+	if out[1] <= 0.2 || out[1] >= 0.5 || out[2] <= 0.2 || out[2] >= 0.5 {
+		t.Fatalf("inner samples are not interpolated: %v", out)
+	}
+	if got := resampleLevels(levels, len(levels)); len(got) != len(levels) {
+		t.Fatalf("same-width resample changed the length: %d", len(got))
+	}
+
+	wide := make([]float64, 40)
+	for i := range wide {
+		wide[i] = 0.8
+	}
+	wide[len(wide)-1] = 1
+	last := resampleLevels(wide, 10)
+	if last[len(last)-1] != 1 {
+		t.Fatalf("the high end of the spectrum was dropped: %v", last)
 	}
 }
 

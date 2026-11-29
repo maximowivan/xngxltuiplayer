@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -28,9 +27,6 @@ func TestCoverModeShowsUpNextPanel(t *testing.T) {
 			t.Errorf("cover frame is missing %q:\n%s", want, frame)
 		}
 	}
-	if strings.Contains(frame, "PLAYER") {
-		t.Errorf("the separate player panel should be gone:\n%s", frame)
-	}
 	for i, line := range strings.Split(frame, "\n") {
 		if got := ansi.StringWidth(line); got != 130 {
 			t.Fatalf("line %d width = %d, want 130\n%s", i, got, line)
@@ -38,18 +34,20 @@ func TestCoverModeShowsUpNextPanel(t *testing.T) {
 	}
 }
 
-func TestCoverModeNarrowHidesUpNextPanel(t *testing.T) {
+func TestCoverModeNarrowDropsQueueAndVisualizer(t *testing.T) {
 	m, cleanup := testModel(t)
 	defer cleanup()
 	m.coverMode = true
 	m.width, m.height = 60, 24
 
 	frame := m.renderCover(60, 24)
-	if strings.Contains(frame, "UP NEXT") {
-		t.Fatalf("narrow cover should not show the UP NEXT panel:\n%s", frame)
+	for _, unwanted := range []string{"UP NEXT", "VISUALIZER"} {
+		if strings.Contains(frame, unwanted) {
+			t.Fatalf("narrow cover should not show %q:\n%s", unwanted, frame)
+		}
 	}
 	if !strings.Contains(frame, "PLAYER") || !strings.Contains(frame, "Night Drive") {
-		t.Fatalf("narrow cover is missing the player card:\n%s", frame)
+		t.Fatalf("narrow cover is missing the player bar or the track:\n%s", frame)
 	}
 	for i, line := range strings.Split(frame, "\n") {
 		if got := ansi.StringWidth(line); got != 60 {
@@ -105,30 +103,6 @@ func TestCoverModeShowsShuffleBadge(t *testing.T) {
 	frame := m.renderCover(130, 36)
 	if !strings.Contains(frame, "shuffle 1/3") || !strings.Contains(frame, "vol 80%") {
 		t.Fatalf("shuffle/volume badge missing:\n%s", frame)
-	}
-}
-
-func TestCoverPauseButtonClick(t *testing.T) {
-	m, cleanup := testModel(t)
-	defer cleanup()
-	m.coverMode = true
-	m.width, m.height = 130, 36
-	m.ended = true
-
-	layout := m.coverLayout(130, 36)
-	if !layout.grid {
-		t.Fatal("130x36 should use the grid")
-	}
-	hero := m.coverHeroComposition(layout.cover)
-	controls := m.coverControlsLine(hero.info.width)
-	x := hero.info.left + controls.playStart
-	y := layout.cover.top + 1 + hero.controlsTop
-	m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if m.ended {
-		t.Fatal("clicking the pause button did not reach togglePlay")
-	}
-	if !m.coverMode {
-		t.Fatal("clicking the transport should not close cover mode")
 	}
 }
 

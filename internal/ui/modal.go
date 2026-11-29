@@ -715,6 +715,7 @@ func (m *Model) renderHelpModal(w, contentH int) string {
 		{"d", "downloads"},
 		{"u", "rescan library"},
 		{"c", "full-screen cover"},
+		{"v / V", "cover visualizer: next / previous animation"},
 		{"t / T", "next / prev theme"},
 		{"ctrl+t", "theme list"},
 	}

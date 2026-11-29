@@ -42,36 +42,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	playerTop := contentTop + contentH
 	playerInnerTop := playerTop + 1
 	if msg.Y == playerInnerTop {
-		innerW := maxInt(1, w-4)
-		x := msg.X - playerContentX
-		layout := m.playerTitleLayout(innerW)
-		switch {
-		case x >= 0 && x < ansi.StringWidth(iconPause) && m.current != nil:
-			return m, m.togglePlay()
-		case x >= layout.shuffleStart && x < layout.shuffleEnd:
-			m.toggleShuffle()
-			return m, nil
-		case x >= layout.prevStart && x < layout.prevEnd:
-			return m, m.prevTrack()
-		case x >= layout.playStart-1 && x < layout.playEnd+1:
-			return m, m.togglePlay()
-		case x >= layout.nextStart && x < layout.nextEnd:
-			return m, m.nextTrack()
-		case x >= layout.repeatStart && x < layout.repeatEnd:
-			m.cycleRepeat()
-			return m, nil
-		case layout.volBarStart >= 0 && x >= layout.volBarStart && x < layout.volBarEnd:
-			m.volDragging = true
-			m.setVolumeFromX(msg.X, w)
-			return m, nil
-		case layout.volMinus >= 0 && x == layout.volMinus:
-			m.setVolume(m.volume - 5)
-			return m, nil
-		case layout.volPlus >= 0 && x == layout.volPlus:
-			m.setVolume(m.volume + 5)
-			return m, nil
-		}
-		return m, nil
+		return m, m.clickPlayerTitle(msg.X, w)
 	}
 	if msg.Y == playerInnerTop+2 {
 		m.seekFromProgressBar(msg.X, w)
@@ -255,16 +226,49 @@ func (m *Model) clickNowPlaying(innerX, innerY, width, contentH int) {
 	m.coverMode = true
 }
 
+// clickPlayerTitle maps a click on the player title row to the transport,
+// shuffle/repeat and volume widgets. The full-screen cover shows the very same
+// player box at the bottom, so both screens share this hit testing.
+func (m *Model) clickPlayerTitle(x, width int) tea.Cmd {
+	innerW := maxInt(1, width-4)
+	col := x - playerContentX
+	layout := m.playerTitleLayout(innerW)
+	switch {
+	case col >= 0 && col < ansi.StringWidth(iconPause) && m.current != nil:
+		return m.togglePlay()
+	case col >= layout.shuffleStart && col < layout.shuffleEnd:
+		m.toggleShuffle()
+	case col >= layout.prevStart && col < layout.prevEnd:
+		return m.prevTrack()
+	case col >= layout.playStart-1 && col < layout.playEnd+1:
+		return m.togglePlay()
+	case col >= layout.nextStart && col < layout.nextEnd:
+		return m.nextTrack()
+	case col >= layout.repeatStart && col < layout.repeatEnd:
+		m.cycleRepeat()
+	case layout.volBarStart >= 0 && col >= layout.volBarStart && col < layout.volBarEnd:
+		m.volDragging = true
+		m.setVolumeFromX(x, width)
+	case layout.volMinus >= 0 && col == layout.volMinus:
+		m.setVolume(m.volume - 5)
+	case layout.volPlus >= 0 && col == layout.volPlus:
+		m.setVolume(m.volume + 5)
+	}
+	return nil
+}
+
+// handleCoverClick routes clicks in the full-screen cover: the visualizer
+// cycles its variants, the artwork closes the mode, the queue starts a track
+// and the player box at the bottom behaves exactly like the main screen one.
 func (m *Model) handleCoverClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	w, h := m.dims()
 	layout := m.coverLayout(w, h)
 	if layout.grid {
-		if layout.art.width > 0 {
-			if coverPaneContains(layout.art, msg.X, msg.Y) {
-				m.coverMode = false
-				return m, nil
-			}
-		} else if coverPaneContains(layout.cover, msg.X, msg.Y) {
+		if coverPaneContains(layout.visualizer, msg.X, msg.Y) {
+			m.cycleCoverAnim(1)
+			return m, nil
+		}
+		if layout.art.width > 0 && coverPaneContains(layout.art, msg.X, msg.Y) {
 			m.coverMode = false
 			return m, nil
 		}
@@ -274,97 +278,26 @@ func (m *Model) handleCoverClick(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		hero := m.coverHeroComposition(layout.cover)
-		if hero.info.width > 0 && msg.X >= hero.info.left && msg.X < hero.info.left+hero.info.width {
-			innerX := msg.X - hero.info.left
-			switch msg.Y - (layout.cover.top + 1) {
-			case hero.progressTop:
-				m.seekFromProgressBar(msg.X, w)
-			case hero.controlsTop:
-				return m, m.handleCoverControlClick(innerX, hero.info.width)
-			case hero.volumeTop:
-				start, end := m.coverVolumeBarBounds(w)
-				switch {
-				case start >= 0 && msg.X >= start && msg.X < end:
-					m.volDragging = true
-					m.setVolumeFromX(msg.X, w)
-				case start >= 0 && msg.X == start-1:
-					m.setVolume(m.volume - 5)
-				case start >= 0 && msg.X == end:
-					m.setVolume(m.volume + 5)
-				}
-			}
-		}
+	} else if art := m.nowPlayingArtPane(coverPane{top: 1, width: w, height: layout.bodyH}); art.width > 0 &&
+		coverPaneContains(art, msg.X, msg.Y) {
+		m.coverMode = false
 		return m, nil
 	}
 
-	artW, artH, artTop := m.coverArtSize(w, h)
-	if artW > 0 && artH > 0 {
-		frameW := artW + 2
-		left := maxInt(0, (w-frameW)/2)
-		top := artTop - 1
-		if msg.Y >= top && msg.Y < top+artH+2 && msg.X >= left && msg.X < left+frameW {
-			m.coverMode = false
-			return m, nil
-		}
-	}
-
-	cardLeft, cardTop, cardW, cardH := m.coverCardGeometry(w, h)
-	if cardW > 0 && msg.Y >= cardTop && msg.Y < cardTop+cardH &&
-		msg.X >= cardLeft && msg.X < cardLeft+cardW {
-		innerX := msg.X - (cardLeft + 2)
-		switch msg.Y - cardTop {
-		case 3:
-			m.seekFromProgressBar(msg.X, w)
-		case 4:
-			return m, m.handleCoverControlClick(innerX, cardW-4)
-		case 5:
-			start, end := m.coverVolumeBarBounds(w)
-			switch {
-			case start >= 0 && msg.X >= start && msg.X < end:
-				m.volDragging = true
-				m.setVolumeFromX(msg.X, w)
-			case start >= 0 && msg.X == start-1:
-				m.setVolume(m.volume - 5)
-			case start >= 0 && msg.X == end:
-				m.setVolume(m.volume + 5)
-			}
-		}
-		return m, nil
+	switch msg.Y {
+	case layout.playerTop + 1:
+		return m, m.clickPlayerTitle(msg.X, w)
+	case layout.playerTop + 3:
+		m.seekFromProgressBar(msg.X, w)
 	}
 	return m, nil
-}
-
-func (m *Model) handleCoverControlClick(x, innerW int) tea.Cmd {
-	if innerW <= 0 {
-		return nil
-	}
-	layout := m.coverControlsLine(innerW)
-	switch {
-	case layout.shuffleStart >= 0 && x >= layout.shuffleStart && x < layout.shuffleEnd:
-		m.toggleShuffle()
-	case layout.repeatStart >= 0 && x >= layout.repeatStart && x < layout.repeatEnd:
-		m.cycleRepeat()
-	case layout.prevStart >= 0 && x >= layout.prevStart-1 && x < layout.prevEnd+1:
-		return m.prevTrack()
-	case layout.playStart >= 0 && x >= layout.playStart-1 && x < layout.playEnd+1:
-		return m.togglePlay()
-	case layout.nextStart >= 0 && x >= layout.nextStart-1 && x < layout.nextEnd+1:
-		return m.nextTrack()
-	}
-	return nil
 }
 
 func (m *Model) seekFromProgressBar(x, width int) {
 	if m.current == nil || m.duration <= 0 {
 		return
 	}
-	var start, barWidth int
-	if m.coverMode {
-		start, barWidth = m.coverProgressGeometry(width)
-	} else {
-		start, barWidth = m.playerProgressGeometry(width)
-	}
+	start, barWidth := m.playerProgressGeometry(width)
 	if barWidth <= 0 || x < start || x >= start+barWidth {
 		return
 	}
@@ -373,12 +306,7 @@ func (m *Model) seekFromProgressBar(x, width int) {
 }
 
 func (m *Model) setVolumeFromX(x, width int) {
-	var start, end int
-	if m.coverMode {
-		start, end = m.coverVolumeBarBounds(width)
-	} else {
-		start, end = m.volumeBarBounds(width)
-	}
+	start, end := m.volumeBarBounds(width)
 	if start < 0 || end <= start {
 		return
 	}
